@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Generative Harmonic Render (Offline)</title>
+</head>
+
+<body>
+
+<button id="render">Render 4-minute WAV</button>
+
+<script>
+const FUNDAMENTAL = 32.703;   // C1
+const NUM_OSC = 32;
+const alpha = 1.5;
+const DURATION = 240;        // 4 minutes
+const SAMPLE_RATE = 44100;
+
+document.getElementById("render").onclick = renderAudio;
+
+/* ================= RENDER ================= */
+
+async function renderAudio() {
+  const ctx = new OfflineAudioContext(
+    2,
+    SAMPLE_RATE * DURATION,
+    SAMPLE_RATE
+  );
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.value = 0.25;
+  masterGain.connect(ctx.destination);
+
+  const t0 = 0.1;
+
+  for (let i = 0; i < NUM_OSC; i++) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.value = FUNDAMENTAL * (i + 1);
+    gain.gain.value = 0.0001; // avoid zero for exponential ramps
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t0);
+
+    scheduleEnvelope(ctx, gain, i, t0);
+  }
+
+  const buffer = await ctx.startRendering();
+  downloadWav(buffer);
+}
+
+/* ================= ENVELOPE ================= */
+
+function scheduleEnvelope(ctx, gain, index, startTime) {
+  const amp = 0.25 / Math.pow(index + 1, alpha);
+
+  let t = startTime + (Math.random() < 0.5
+    ? 0
+    : random(1, 8));
+
+  while (t < DURATION) {
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(amp, t + 4);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 8);
+
+    t += 8 + random(1, 8);
+  }
+}
+
+function random(min, max) {
+  return Math.random() * (max - min) + min;
+}
+
+/* ================= WAV EXPORT ================= */
+
+function downloadWav(buffer) {
+  const wav = audioBufferToWav(buffer);
+  const blob = new Blob([wav], { type: "audio/wav" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "generative_harmonic_system.wav";
+  a.click();
+}
+
+/* ================= WAV ENCODER ================= */
+
+function audioBufferToWav(buffer) {
+  const numChannels = buffer.numberOfChannels;
+  const length = buffer.length * numChannels * 2;
+  const arrayBuffer = new ArrayBuffer(44 + length);
+  const view = new DataView(arrayBuffer);
+
+  writeString(view, 0, "RIFF");
+  view.setUint32(4, 36 + length, true);
+  writeString(view, 8, "WAVE");
+  writeString(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * numChannels * 2, true);
+  view.setUint16(32, numChannels * 2, true);
+  view.setUint16(34, 16, true);
+  writeString(view, 36, "data");
+  view.setUint32(40, length, true);
+
+  let offset = 44;
+  for (let i = 0; i < buffer.length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = buffer.getChannelData(ch)[i];
+      view.setInt16(offset, Math.max(-1, Math.min(1, sample)) * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  return arrayBuffer;
+}
+
+function writeString(view, offset, str) {
+  for (let i = 0; i < str.length; i++) {
+    view.setUint8(offset + i, str.charCodeAt(i));
+  }
+}
+</script>
+
+</body>
+</html>
